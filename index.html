@@ -3486,7 +3486,10 @@
         // Aggregate by Sex and UGEL for stacked bar chart (chart-t2)
         function getAggregateDataSexoUgel(dataset, isDark) {
             dataset = dataset || [];
-            const ugels = Object.keys(UGEL_COLORS).filter(u => u !== "DRE Piura");
+            const isUgelFiltered = window.activeFilters && (window.activeFilters.ugel !== "Todas");
+            const ugels = isUgelFiltered 
+                ? [window.activeFilters.ugel] 
+                : Object.keys(UGEL_COLORS).filter(u => u !== "DRE Piura");
 
             const masculinoData = ugels.map(ugel => {
                 return dataset.filter(r => r.UGEL === ugel && r.Sexo === "Masculino").reduce((s, r) => s + (r.Total || 0), 0);
@@ -3542,7 +3545,8 @@
                 const isAllYears = window.activeFilters && window.activeFilters.year === "Todos";
                 const mainCharts = ["chart-t1","chart-t2","chart-t3","chart-t4","chart-t5","chart-t6"];
                 const mainChartsWithToggles = ["chart-t1","chart-t3","chart-t4","chart-t5","chart-t6"];
-                const isScatter = (isUgelFiltered || isSexFiltered) && mainCharts.includes(chartId);
+                // Scatter/dispersion chart is strictly available ONLY when no year filter is applied (isAllYears)
+                const isScatter = isAllYears && (isUgelFiltered || isSexFiltered) && mainCharts.includes(chartId);
 
                 // Toggle-button groups visibility (UGEL, Gestión, Área options) for charts 1, 3, 4, 5, 6
                 if (mainChartsWithToggles.includes(chartId)) {
@@ -3620,8 +3624,8 @@
                 let chartTitle = "";
                 let dataColor = "rgba(37, 99, 235, 0.85)";
 
-                if (isAnyFilterActive && mainCharts.includes(chartId)) {
-                    // Ignore year filter for the dataset of T1-T6
+                if (isAllYears && isAnyFilterActive && mainCharts.includes(chartId)) {
+                    // Multi-year historical raw dataset (only when NO year is selected)
                     const rawDataKey = (chartId === "chart-t1") ? "matriculaArea" :
                                        (chartId === "chart-t2") ? "matriculaSexo" :
                                        (chartId === "chart-t3") ? "docentes" :
@@ -3713,7 +3717,7 @@
                 let aggregated = null;
                 if (chartId === "chart-t2" && !isScatter) {
                     aggregated = getAggregateDataSexoUgel(dataset, isDark);
-                } else if (isAnyFilterActive && mainCharts.includes(chartId)) {
+                } else if (isAllYears && isAnyFilterActive && mainCharts.includes(chartId)) {
                     const grouped = {};
                     const historicalYears = ["2021", "2022", "2023", "2024", "2025"];
 
@@ -3825,7 +3829,7 @@
                 };
 
                 let colors = dataColor;
-                if (isAnyFilterActive && mainCharts.includes(chartId)) {
+                if (isAllYears && isAnyFilterActive && mainCharts.includes(chartId)) {
                     colors = aggregated.labels.map(label => getColorByYear(label, dataColor));
                 } else if (dimension === "UGEL") {
                     colors = aggregated.labels.map(lbl => getUgelColor(lbl));
