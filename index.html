@@ -3153,13 +3153,27 @@
                     });
                 };
 
+                const filterLocalesTable = (dataset) => {
+                    if (!dataset || !Array.isArray(dataset)) return [];
+                    return dataset.filter(row => {
+                        if (!row) return false;
+                        const rowYear = row.Anio ? row.Anio.toString().trim() : "";
+                        const matchYear = (yearVal === "Todos" || rowYear === yearVal);
+                        const matchUgel = (ugelVal === "Todas" || row.UGEL === ugelVal);
+                        const targetLvl = (localesVal !== "Todos") ? localesVal : lvlVal;
+                        const matchLvl = (targetLvl === "Todos" || row.Nivel === targetLvl);
+                        const matchArea = (areaVal === "Todas" || !row.Area || row.Area === areaVal);
+                        return matchYear && matchUgel && matchLvl && matchArea;
+                    });
+                };
+
                 window.filteredData = {
                     matriculaArea: filterStandardTable(window.dashboardData.matriculaArea),
                     matriculaSexo: filterSexTable(window.dashboardData.matriculaSexo),
                     docentes: filterStandardTable(window.dashboardData.docentes),
                     noDocentes: filterStandardTable(window.dashboardData.noDocentes),
                     servicios: filterStandardTable(window.dashboardData.servicios),
-                    locales: filterStandardTable(window.dashboardData.locales)
+                    locales: filterLocalesTable(window.dashboardData.locales)
                 };
 
                 // Recalculate and update interface UI
@@ -4252,34 +4266,83 @@
                 const gridColor = isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)";
                 
                 const selectedLevel = window.activeFilters.locales;
+                const selectedYear = (window.activeFilters && window.activeFilters.year) ? window.activeFilters.year : "Todos";
+                const selectedArea = (window.activeFilters && window.activeFilters.area) ? window.activeFilters.area : "Todas";
+
                 const localesData = (window.dashboardData && Array.isArray(window.dashboardData.locales))
                     ? window.dashboardData.locales
                     : [];
                 
-                // Get latest year
-                const years = localesData.map(d => parseInt(d.Anio)).filter(y => !isNaN(y));
-                const latestYear = years.length > 0 ? Math.max(...years) : 2025;
-                
-                // Filter
+                // Filter: include matching UGEL, Level and Area
                 const ugelData = localesData.filter(row => {
-                    return row &&
-                           row.UGEL === ugel &&
-                           row.Nivel === selectedLevel &&
-                           parseInt(row.Anio) === latestYear;
+                    if (!row) return false;
+                    const matchUgel = (row.UGEL === ugel);
+                    const matchLevel = (row.Nivel === selectedLevel);
+                    const rowYear = row.Anio ? row.Anio.toString().trim() : "";
+                    const matchYear = (selectedYear === "Todos" || rowYear === selectedYear.toString().trim());
+                    const matchArea = (selectedArea === "Todas" || !row.Area || row.Area === selectedArea);
+                    return matchUgel && matchLevel && matchYear && matchArea;
                 });
-                
-                const sumTotal = ugelData.reduce((sum, row) => sum + (row.Total || 0), 0);
-                const overlay = document.getElementById(`overlay-local-${idSafe}`);
-                
-                // Update subtitle
+
+                // Determine X-axis labels (individual years: non-cumulative)
+                let chartLabels = [];
+                if (selectedYear !== "Todos") {
+                    chartLabels = [selectedYear.toString().trim()];
+                } else {
+                    const availableYears = Array.from(new Set(localesData.map(d => d && d.Anio ? d.Anio.toString().trim() : "").filter(Boolean))).sort();
+                    chartLabels = availableYears.length > 0 ? availableYears : ["2021", "2022", "2023", "2024", "2025"];
+                }
+
+                // Update subtitle: reflect the selected year or the full year range
                 const card = document.getElementById(`card-local-${idSafe}`);
                 if (card) {
                     const subtitle = card.querySelector(".locales-subtitle");
                     if (subtitle) {
-                        subtitle.innerText = `Locales Escolares · ${selectedLevel} (${latestYear})`;
+                        const yearDisplay = (selectedYear === "Todos") ? `${chartLabels[0]}-${chartLabels[chartLabels.length - 1]}` : selectedYear;
+                        subtitle.innerText = `Locales Escolares · ${selectedLevel} (${yearDisplay})`;
                     }
                 }
-                
+
+                const dim = window.localesChartDimensions[ugel] || "Gestion";
+                const labelBottom = (dim === "Gestion") ? "Pública" : "Urbana";
+                const labelTop = (dim === "Gestion") ? "Privada" : "Rural";
+
+                const dataBottom = [];
+                const dataTop = [];
+
+                // Calculate values per year individually (NOT cumulative)
+                chartLabels.forEach(yr => {
+                    const rowsForYear = ugelData.filter(r => r && r.Anio && r.Anio.toString().trim() === yr);
+                    let vBottom = 0;
+                    let vTop = 0;
+
+                    if (dim === "Gestion") {
+                        rowsForYear.forEach(row => {
+                            const g = (row.Gestion || "").toString().trim().toLowerCase();
+                            if (g.includes("púb") || g.includes("pub")) {
+                                vBottom += (row.Total || 0);
+                            } else if (g.includes("priv")) {
+                                vTop += (row.Total || 0);
+                            }
+                        });
+                    } else {
+                        rowsForYear.forEach(row => {
+                            const a = (row.Area || "").toString().trim().toLowerCase();
+                            if (a.includes("urb")) {
+                                vBottom += (row.Total || 0);
+                            } else if (a.includes("rur")) {
+                                vTop += (row.Total || 0);
+                            }
+                        });
+                    }
+
+                    dataBottom.push(vBottom);
+                    dataTop.push(vTop);
+                });
+
+                const sumTotal = dataBottom.reduce((a, b) => a + b, 0) + dataTop.reduce((a, b) => a + b, 0);
+                const overlay = document.getElementById(`overlay-local-${idSafe}`);
+
                 if (sumTotal === 0) {
                     if (overlay) overlay.classList.add("visible");
                     if (window.localesCharts[ugel]) {
@@ -4290,68 +4353,38 @@
                 } else {
                     if (overlay) overlay.classList.remove("visible");
                 }
-                
-                const dim = window.localesChartDimensions[ugel] || "Gestion";
-                let valBottom = 0;
-                let valTop = 0;
-                let labelBottom = "";
-                let labelTop = "";
-                
-                if (dim === "Gestion") {
-                    labelBottom = "Pública";
-                    labelTop = "Privada";
-                    ugelData.forEach(row => {
-                        const g = (row.Gestion || "").toString().trim().toLowerCase();
-                        if (g.includes("púb") || g.includes("pub")) {
-                            valBottom += (row.Total || 0);
-                        } else if (g.includes("priv")) {
-                            valTop += (row.Total || 0);
-                        }
-                    });
-                } else {
-                    labelBottom = "Urbana";
-                    labelTop = "Rural";
-                    ugelData.forEach(row => {
-                        const a = (row.Area || "").toString().trim().toLowerCase();
-                        if (a.includes("urb")) {
-                            valBottom += (row.Total || 0);
-                        } else if (a.includes("rur")) {
-                            valTop += (row.Total || 0);
-                        }
-                    });
-                }
-                
+
                 const baseColor = UGEL_COLORS[ugel] || "#64748b";
                 const rgbaColor = hexToRgba(baseColor, 0.45);
-                
+
                 // Destroy existing chart if it exists
                 if (window.localesCharts[ugel]) {
                     window.localesCharts[ugel].destroy();
                 }
-                
+
                 const ctx = canvasEl.getContext('2d');
                 window.localesCharts[ugel] = new Chart(ctx, {
                     type: 'bar',
                     data: {
-                        labels: [selectedLevel],
+                        labels: chartLabels,
                         datasets: [
                             {
                                 label: labelBottom,
-                                data: [valBottom],
+                                data: dataBottom,
                                 backgroundColor: baseColor,
                                 borderColor: isDark ? 'rgba(0,0,0,0.3)' : 'rgba(255,255,255,0.4)',
                                 borderWidth: 1,
-                                borderRadius: valTop > 0 ? 0 : 6,
-                                barPercentage: 0.5
+                                borderRadius: 0,
+                                barPercentage: chartLabels.length > 1 ? 0.6 : 0.4
                             },
                             {
                                 label: labelTop,
-                                data: [valTop],
+                                data: dataTop,
                                 backgroundColor: rgbaColor,
                                 borderColor: isDark ? 'rgba(0,0,0,0.3)' : 'rgba(255,255,255,0.4)',
                                 borderWidth: 1,
                                 borderRadius: 6,
-                                barPercentage: 0.5
+                                barPercentage: chartLabels.length > 1 ? 0.6 : 0.4
                             }
                         ]
                     },
@@ -4374,7 +4407,8 @@
                                 callbacks: {
                                     label: function(context) {
                                         const currentValue = context.raw || 0;
-                                        const total = valBottom + valTop;
+                                        const idx = context.dataIndex;
+                                        const total = (dataBottom[idx] || 0) + (dataTop[idx] || 0);
                                         const percentage = total > 0 ? ((currentValue / total) * 100).toFixed(1) : 0;
                                         return ` ${context.dataset.label}: ${currentValue.toLocaleString()} (${percentage}%)`;
                                     }
